@@ -145,13 +145,13 @@ Resources:
         ZipFile: |
           const AWS = require('aws-sdk');
           const dynamodb = new AWS.DynamoDB.DocumentClient();
-          const { v4: uuidv4 } = require('uuid');
+          const crypto = require('crypto');
           
           exports.handler = async (event) => {
             try {
               const body = JSON.parse(event.body);
               const item = {
-                id: uuidv4(),
+                id: crypto.randomUUID(),
                 name: body.name,
                 description: body.description,
                 createdAt: new Date().toISOString(),
