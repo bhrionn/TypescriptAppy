@@ -1,0 +1,145 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'StackSet configuration for multi-region deployment'
+
+Parameters:
+  Regions:
+    Type: CommaDelimitedList
+    Default: us-east-1,us-west-2
+    Description: List of regions to deploy to
+
+  Environment:
+    Type: String
+    Default: production
+    AllowedValues:
+      - development
+      - staging
+      - production
+    Description: Environment name
+
+  OrganizationId:
+    Type: String
+    Description: AWS Organization ID (optional, for organization-wide deployment)
+    Default: ''
+
+Resources:
+  # StackSet for Network Infrastructure
+  NetworkStackSet:
+    Type: AWS::CloudFormation::StackSet
+    Properties:
+      StackSetName: !Sub '${Environment}-network-stackset'
+      Description: Network infrastructure stack set
+      PermissionModel: SELF_MANAGED
+      Capabilities:
+        - CAPABILITY_IAM
+        - CAPABILITY_NAMED_IAM
+      Parameters:
+        - ParameterKey: Environment
+          ParameterValue: !Ref Environment
+      TemplateURL: !Sub 'https://s3.amazonaws.com/${DeploymentBucket}/cloudformation/01-network.yml'
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: ManagedBy
+          Value: StackSet
+
+  # StackSet for API Gateway
+  ApiStackSet:
+    Type: AWS::CloudFormation::StackSet
+    DependsOn: NetworkStackSet
+    Properties:
+      StackSetName: !Sub '${Environment}-api-stackset'
+      Description: API Gateway and Lambda stack set
+      PermissionModel: SELF_MANAGED
+      Capabilities:
+        - CAPABILITY_IAM
+        - CAPABILITY_NAMED_IAM
+      Parameters:
+        - ParameterKey: Environment
+          ParameterValue: !Ref Environment
+      TemplateURL: !Sub 'https://s3.amazonaws.com/${DeploymentBucket}/cloudformation/02-api-gateway.yml'
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: ManagedBy
+          Value: StackSet
+
+  # S3 Bucket for deployment artifacts
+  DeploymentBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub '${Environment}-deployment-artifacts-${AWS::AccountId}'
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: DeleteOldVersions
+            Status: Enabled
+            NoncurrentVersionExpirationInDays: 90
+      Tags:
+        - Key: Name
+          Value: !Sub '${Environment}-deployment-bucket'
+
+  # IAM Role for StackSet Administration
+  StackSetAdminRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${Environment}-stackset-admin-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: cloudformation.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: StackSetAdminPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - sts:AssumeRole
+                Resource: !Sub 'arn:aws:iam::*:role/${Environment}-stackset-execution-role'
+
+  # IAM Role for StackSet Execution
+  StackSetExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${Environment}-stackset-execution-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !GetAtt StackSetAdminRole.Arn
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AdministratorAccess
+
+Outputs:
+  DeploymentBucketName:
+    Description: S3 bucket for deployment artifacts
+    Value: !Ref DeploymentBucket
+    Export:
+      Name: !Sub '${Environment}-deployment-bucket-name'
+
+  StackSetAdminRoleArn:
+    Description: StackSet Admin Role ARN
+    Value: !GetAtt StackSetAdminRole.Arn
+    Export:
+      Name: !Sub '${Environment}-stackset-admin-role-arn'
+
+  StackSetExecutionRoleArn:
+    Description: StackSet Execution Role ARN
+    Value: !GetAtt StackSetExecutionRole.Arn
+    Export:
+      Name: !Sub '${Environment}-stackset-execution-role-arn'
